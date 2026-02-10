@@ -1,13 +1,10 @@
-package pl.kubag5.cepnm
+﻿package pl.kubag5.cepnm
 
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import pl.kubag5.cepnm.data.Point
-import pl.kubag5.cepnm.ui.AddEditPointActivity
-import pl.kubag5.cepnm.ui.PointDetailActivity
-import pl.kubag5.cepnm.viewmodel.PointViewModel
+import androidx.preference.PreferenceManager
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -15,6 +12,11 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.MapEventsOverlay
+import pl.kubag5.cepnm.data.Point
+import pl.kubag5.cepnm.ui.AddEditPointActivity
+import pl.kubag5.cepnm.ui.PointDetailActivity
+import pl.kubag5.cepnm.ui.PointListActivity
+import pl.kubag5.cepnm.viewmodel.PointViewModel
 
 class MainActivity : AppCompatActivity() {
 
@@ -30,55 +32,61 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // osmdroid config - use app user agent
         Configuration.getInstance().userAgentValue = packageName
-
         setContentView(R.layout.activity_main)
         map = findViewById(R.id.map)
 
-        // basic map setup
         map.setMultiTouchControls(true)
         val controller = map.controller
-        controller.setZoom(12.0)
-        controller.setCenter(WARSAW)
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val keepLast = prefs.getBoolean("pref_keep_last_position", true)
+        val defaultZoom = prefs.getInt("pref_default_zoom", 12).toDouble()
+        val lastLat = prefs.getString("pref_last_lat", null)?.toDoubleOrNull()
+        val lastLon = prefs.getString("pref_last_lon", null)?.toDoubleOrNull()
+        val lastZoom = prefs.getString("pref_last_zoom", null)?.toDoubleOrNull()
 
-        // Overlay to catch long-press
+        val center = if (keepLast && lastLat != null && lastLon != null) {
+            GeoPoint(lastLat, lastLon)
+        } else {
+            WARSAW
+        }
+        controller.setZoom(if (keepLast && lastZoom != null) lastZoom else defaultZoom)
+        controller.setCenter(center)
+
         val receiver = object : MapEventsReceiver {
             override fun longPressHelper(p: GeoPoint): Boolean {
-                // p nie jest nullable w sygnaturze, więc używaj go bez '?'
                 val intent = Intent(this@MainActivity, AddEditPointActivity::class.java)
                 intent.putExtra(EXTRA_LAT, p.latitude)
                 intent.putExtra(EXTRA_LON, p.longitude)
                 startActivity(intent)
-                return true // true -> event "skonsumowany"
+                return true
             }
 
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
-                // zwróć true jeśli chcesz "przechwycić" kliknięcie
                 return false
             }
         }
 
         map.overlays.add(MapEventsOverlay(receiver))
 
-        // FAB for adding at center of map
         findViewById<FloatingActionButton>(R.id.fab_add).setOnClickListener {
-            val center = map.mapCenter as GeoPoint
+            val centerPoint = map.mapCenter
             val intent = Intent(this, AddEditPointActivity::class.java)
-            intent.putExtra(EXTRA_LAT, center.latitude)
-            intent.putExtra(EXTRA_LON, center.longitude)
+            intent.putExtra(EXTRA_LAT, centerPoint.latitude)
+            intent.putExtra(EXTRA_LON, centerPoint.longitude)
             startActivity(intent)
         }
 
-        // observe points and draw markers
+        findViewById<FloatingActionButton>(R.id.fab_list).setOnClickListener {
+            startActivity(Intent(this, PointListActivity::class.java))
+        }
+
         viewModel.points.observe(this) { list ->
             refreshMarkers(list)
         }
     }
 
     private fun refreshMarkers(points: List<Point>) {
-        // remove all marker overlays first (but keep MapEventsOverlay at index 0 maybe)
         val overlaysToRemove = map.overlays.filterIsInstance<Marker>()
         overlaysToRemove.forEach { map.overlays.remove(it) }
 
@@ -86,7 +94,14 @@ class MainActivity : AppCompatActivity() {
             val marker = Marker(map)
             marker.position = GeoPoint(p.lat, p.lon)
             marker.title = p.title
-            marker.subDescription = p.description
+            val sub = buildString {
+                append(p.category)
+                if (!p.address.isNullOrBlank()) {
+                    append("\n")
+                    append(p.address)
+                }
+            }
+            marker.subDescription = sub
             marker.setOnMarkerClickListener { _, _ ->
                 val intent = Intent(this, PointDetailActivity::class.java)
                 intent.putExtra(EXTRA_POINT_ID, p.id)
@@ -96,7 +111,6 @@ class MainActivity : AppCompatActivity() {
             map.overlays.add(marker)
         }
 
-        // refresh map view
         map.invalidate()
     }
 
@@ -107,6 +121,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (prefs.getBoolean("pref_keep_last_position", true)) {
+            val center = map.mapCenter
+            prefs.edit()
+                .putString("pref_last_lat", center.latitude.toString())
+                .putString("pref_last_lon", center.longitude.toString())
+                .putString("pref_last_zoom", map.zoomLevelDouble.toString())
+                .apply()
+        }
         map.onPause()
     }
 }

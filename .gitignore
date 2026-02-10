@@ -1,0 +1,16 @@
+# Build output
+/build/
+*/build/
+
+# Gradle caches and local config
+.gradle/
+/local.properties
+
+# IDE (Android Studio / IntelliJ)
+.idea/
+*.iml
+
+# Compiled binaries and intermediates
+*.class
+*.dex
+*.apk
